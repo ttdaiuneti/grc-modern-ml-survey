@@ -62,21 +62,35 @@ To regenerate them (hours, not minutes — persistence computation dominates):
 
 ```bash
 cd code/experiments
-python3 run_e1.py            # -> raw_importance.csv, raw_downstream.csv
-python3 run_structure.py     # -> raw_structure.csv
-python3 run_knn_scale.py     # -> raw_knn_scale.csv   (needs raw_structure.csv)
+python3 run_e1.py importance   # -> raw_importance.csv (rankings on 80% subsamples)
+python3 run_foldwise.py --scaling fold --workers 1 --part main --out OUT
+                               # -> OUT/main/down_<dataset>.csv (concatenated: raw_downstream.csv)
+python3 run_foldwise.py --scaling fold --part ablation --out OUT
+                               # -> OUT/ablation/down_*.csv (sensitivity analysis)
+python3 run_ablation.py        # -> data/ablation/imp_*.csv (rankings, sensitivity analysis)
+python3 run_structure.py       # -> raw_structure.csv
+python3 run_knn_scale.py       # -> raw_knn_scale.csv   (needs raw_structure.csv)
 ```
 
-Datasets are fetched by `datasets.py` from `sklearn` and the UCI repository,
-standardised (z-score) and capped at n ≤ 600. Set `GRC_DATA` to redirect where
-the scripts look for the CSVs.
+Datasets are fetched by `datasets.py` from `sklearn` and the UCI repository and
+capped at n ≤ 600. In every downstream run (`run_foldwise.py`) the z-score
+scaling is fitted on the training part of each fold and applied to its test
+part. The ranking and structure analyses have no test objects; they use the
+data standardised once on the whole dataset (`datasets.py`).
+`run_foldwise.py --scaling global` reproduces the earlier whole-dataset scaling
+exactly; its output is kept in `data/global_scaling/` and compared with the
+fold-wise results by `code/analysis/compare_scaling.py`. Use `--workers 1` when
+the timing columns matter: parallel workers compete for the CPU and inflate
+the recorded times. Set `GRC_DATA` to redirect where the scripts look for the CSVs.
 
 ## What is in `data/`
 
 | File | Rows | Contents |
 |---|---|---|
 | `raw_importance.csv` | 4,975 | Attribute importance per (dataset, method, attribute, seed). One 80% subsample **without replacement** per seed — not a bootstrap. `pai_bound` stores (d_max+1)·range(a_j), the bound for the summed PAI score. |
-| `raw_downstream.csv` | 30,100 | Top-k accuracy per (dataset, method, k, seed, fold). Importance is recomputed inside each training fold, so no test object influences the selection later evaluated on it. |
+| `raw_downstream.csv` | 30,100 | Top-k accuracy per (dataset, method, k, seed, fold). The scaling and the importance are both fitted inside each training fold, so no test object influences the scaling, the selection or the classifier it is evaluated with. Times come from a single-process run. |
+| `ablation/` | 100 + 100 files | Sensitivity analysis: `imp_*` rankings on the 80% subsamples and `down_*` fold-wise downstream accuracy, for NRS k ∈ {3,5,7,11,15} and five PAI persistence settings. The `down_*` files were produced by parallel workers, so their time columns are not comparable and are not used. |
+| `global_scaling/` | 30,100 + 100 files | The same downstream runs with the scaling fitted once on the whole dataset before splitting (the protocol of tags ≤ v2.1). Kept for the comparison in the paper's Appendix B. |
 | `raw_structure.csv` | 995 | Structure-preservation metrics per (dataset, method, k). Single-shot: no seed column, no replication — the paper's tests are dataset-level for this reason. |
 | `raw_knn_scale.csv` | 5,970 | `knn_overlap` and `trustworthiness` recomputed over K ∈ {3,5,10,20,30,50} on the *same* feature subsets, to test whether the metric's own scale parameter decides the verdict. |
 | `literature_log.csv` | 51 | Systematic-review log. `read_level` is `abstract` for all entries; see the paper's Appendix A for what that does and does not support. |

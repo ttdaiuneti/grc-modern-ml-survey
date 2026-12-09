@@ -127,9 +127,9 @@ def macc(meth, col='acc_3nn'):
         if len(s):
             v.append(s[col].mean())
     return np.array(v)
-for meth, col, want in [('nrs', 'acc_3nn', '83.7'), ('pai', 'acc_3nn', '77.6'),
-                        ('pai_nrs', 'acc_3nn', '80.1'), ('variance', 'acc_3nn', '79.0'),
-                        ('nrs', 'acc_svm_rbf', '85.1'), ('pai', 'acc_svm_rbf', '80.2')]:
+for meth, col, want in [('nrs', 'acc_3nn', '83.9'), ('pai', 'acc_3nn', '77.9'),
+                        ('pai_nrs', 'acc_3nn', '80.5'), ('variance', 'acc_3nn', '80.8'),
+                        ('nrs', 'acc_svm_rbf', '85.2'), ('pai', 'acc_svm_rbf', '80.5')]:
     got = f"{macc(meth, col).mean()*100:.1f}"
     ok = got == want
     print(f"  [{'ok ' if ok else 'FAIL'}] {meth}/{col} = {got}\\% (manuscript: {want}\\%)")
@@ -141,10 +141,16 @@ check(f"SVM NRS vs PAI p = {stats.wilcoxon(macc('nrs','acc_svm_rbf'), macc('pai'
       f"$p = {stats.wilcoxon(macc('nrs','acc_svm_rbf'), macc('pai','acc_svm_rbf')).pvalue:.3f}$, dataset-level")
 
 print("6. Timing ratio quoted in Pattern B")
-med = {m: np.mean([ds[(ds.dataset == d) & (ds.method == m)]['time_reduct_sec'].median()
+# The quoted timings come from the ranking run (medians over the five
+# subsamples); downstream times are recorded too but are not quoted.
+med = {m: np.mean([imp[(imp.dataset == d) & (imp.method == m)]['time_method_sec'].median()
                    for d in DATASETS]) for m in ['pai', 'nrs', 'relieff', 'mutual_info']}
 check(f"PAI/NRS slowdown = {med['pai']/med['nrs']:.0f}x",
       f"$\\sim {round(med['pai']/med['nrs'], -1):.0f}\\times$ slower")
+
+check("protocol says timings are medians over the ranking subsamples",
+      "medians over the five\nsubsamples of the ranking comparison")
+check("absent: timings described as medians over folds", "report their medians over folds", present=False)
 
 print("7. knn_overlap scale ablation (Table 7) reproduces")
 for K in sorted(ks.knn_K.unique()):
@@ -271,10 +277,10 @@ FILES = {f: open(f).read() for f in
 SHARED = [
     ("mean Spearman rho", "-0.034"), ("Fisher-z aggregate", "-0.060"),
     ("Fisher-z CI lower", "-0.21"), ("SVM NRS-vs-PAI p", "0.006"),
-    ("variance-null p", "0.23"), ("hybrid-vs-NRS p", "0.010"),
+    ("variance-null p", "0.06"), ("hybrid-vs-NRS p", "0.010"),
     ("cluster ARI p", "0.004"), ("importance measurements", "4{,}975"),
     ("downstream records", "30{,}100"), ("open problems", "five"),
-    ("datasets not separable", "seven of"), ("corpus size", "51"),
+    ("datasets gaining at most 2 pp", "eight of"), ("corpus size", "51"),
 ]
 for label, tok in SHARED:
     where = [f for f, t in FILES.items() if tok in t]
@@ -611,11 +617,23 @@ _pairs = [(_acc("nrs", k), _pd) for k in ["k3", "k5", "k7", "k11", "k15"]] + \
 _gaps = [(n - p).mean() * 100 for n, p in _pairs]
 check(f"3-NN gap range {min(_gaps):.1f} to {max(_gaps):.1f} pp",
       f"between ${min(_gaps):.1f}$ and ${max(_gaps):.1f}$")
-_minw = min(int((n > p).sum()) for n, p in _pairs)
-_ok = _minw >= 9
-print(f"  [{'ok ' if _ok else 'FAIL'}] NRS wins on at least nine datasets in every configuration (min {_minw})")
+_wins = [int((n > p).sum()) for n, p in _pairs]
+_ok = min(_wins) == 8 and _wins.count(8) == 1 and _wins[1] == 8
+print(f"  [{'ok ' if _ok else 'FAIL'}] NRS wins on at least eight datasets, eight only at k=5 ({_wins})")
 if not _ok:
-    FAILURES.append("sensitivity: 'at least nine' wins")
+    FAILURES.append("sensitivity: 'at least eight' wins")
+check("text states at least eight, eight only at k=5",
+      "on at least eight of the ten datasets")
+_ad_s = lambda meth, cfg: _ad[(_ad.method == meth) & (_ad.config == cfg) & (_ad.k_selected < _ad.d)] \
+    .groupby("dataset").acc_svm_rbf.mean().reindex(DATASETS).to_numpy()
+_pds, _n7s = _ad_s("pai", "md1_t2.0"), _ad_s("nrs", "k7")
+_sp = [(_ad_s("nrs", k), _pds) for k in ["k3", "k5", "k7", "k11", "k15"]] + \
+      [(_n7s, _ad_s("pai", c)) for c in ["md0_t2.0", "md1_t1.5", "md1_t3.0", "md0_tinf"]]
+_sg = [(n - p).mean() * 100 for n, p in _sp]
+_sw = [int((n > p).sum()) for n, p in _sp]
+check(f"SVM gap range {min(_sg):.1f} to {max(_sg):.1f} pp, wins {_sw}",
+      f"mean gap between ${min(_sg):.1f}$ and ${max(_sg):.1f}$ pp", present=(min(_sw) == 8 and _sw.count(8) == 1))
+
 _var = ds[(ds.method == 'variance') & (ds.k_selected < ds.d)] \
     .groupby('dataset').acc_3nn.mean().reindex(DATASETS).to_numpy()
 _unt = _acc("pai", "md0_tinf")
@@ -623,6 +641,15 @@ check(f"untruncated H0 PAI {_unt.mean()*100:.1f}% vs variance {_var.mean()*100:.
       f"p={stats.wilcoxon(_unt, _var).pvalue:.3f}",
       f"(${_unt.mean()*100:.1f}\\%$ against ${_var.mean()*100:.1f}\\%$, Wilcoxon "
       f"$p={stats.wilcoxon(_unt, _var).pvalue:.3f}$)")
+# Holm over the five PAI settings: only the untruncated H0 version stays below 0.05
+_cf = ["md1_t2.0", "md0_t2.0", "md1_t1.5", "md1_t3.0", "md0_tinf"]
+_pv = np.array([stats.wilcoxon(_acc("pai", c), _var).pvalue for c in _cf])
+_o = np.argsort(_pv)
+_adj = np.minimum(np.maximum.accumulate((len(_pv) - np.arange(len(_pv))) * _pv[_o]), 1)
+_sigh = [_cf[i] for i, a in zip(_o, _adj) if a < 0.05]
+check(f"Holm over five PAI settings vs variance: significant {_sigh}",
+      "this difference remains after Holm correction for the five PAI settings",
+      present=(_sigh == ["md0_tinf"]))
 _better = [c for c in ["md1_t2.0", "md0_t2.0", "md1_t1.5", "md1_t3.0", "md0_tinf"]
            if _acc("pai", c).mean() > _var.mean()]
 _ok = not _better
@@ -761,6 +788,62 @@ check(f"d=7: smallest significant |rho| = {_m7:.2f} (text)", f"need $|\\rho|\\ge
 check(f"d=7: smallest significant |rho| = {_m7:.2f} (table note)", f"$|\\rho|\\geq {_m7:.2f}$ is needed")
 check("retracted: 'no power ... at any ranking' absent", "has no power to reject the null", present=False)
 check("retracted: table note 'cannot reach p < 0.05 at any rho' absent", "cannot reach $p < 0.05$ at any", present=False)
+
+print()
+print("18. Scaling fitted on each training fold vs on the whole dataset (revision 2)")
+_GS = os.path.join(DATA, "global_scaling")
+tmp = tempfile.mkdtemp()
+subprocess.run([sys.executable, os.path.join(_ROOT, "code", "analysis", "compare_scaling.py")],
+               capture_output=True, check=True, env=dict(os.environ, GRC_TABLES_OUT=tmp))
+_same = open(tmp + "/tab_scaling.tex").read() == open("tables/tab_scaling.tex").read()
+print(f"  [{'ok ' if _same else 'FAIL'}] tables/tab_scaling.tex")
+if not _same:
+    FAILURES.append("tables/tab_scaling.tex drifted from generator")
+shutil.rmtree(tmp)
+_g = pd.read_csv(os.path.join(_GS, "raw_downstream.csv"))
+def _pdm(df, m, col):
+    s_ = df[(df.method == m) & (df.k_selected < df.d)] if m != "all_features" else df[df.method == m]
+    return s_.groupby("dataset")[col].mean().reindex(DATASETS).to_numpy()
+_mean_d, _max_d = [], []
+for m in ["nrs", "relieff", "mutual_info", "pai", "pai_nrs"]:
+    for col in ["acc_3nn", "acc_svm_rbf"]:
+        dlt = _pdm(ds, m, col) - _pdm(_g, m, col)
+        _mean_d.append(abs(dlt.mean()) * 100); _max_d.append(np.abs(dlt).max() * 100)
+check(f"non-null rankings: mean change max {max(_mean_d):.2f} pp (text: at most 0.4)",
+      "by at most $0.4$ pp", present=round(max(_mean_d), 1) <= 0.4)
+check(f"non-null rankings: largest single-dataset change {max(_max_d):.2f} pp",
+      f"no single dataset changes by more than\n${max(_max_d):.1f}$ pp")
+_af = [np.abs(_pdm(ds, "all_features", c) - _pdm(_g, "all_features", c)).max() * 100
+       for c in ["acc_3nn", "acc_svm_rbf"]]
+check(f"all-features largest change {max(_af):.2f} pp", "The all-features baseline changes by at most $0.4$ pp",
+      present=round(max(_af), 1) <= 0.4)
+_k = ["dataset", "seed", "fold", "method", "k_selected"]
+_mg = ds.merge(_g, on=_k, suffixes=("_f", "_g")); _mg = _mg[_mg.k_selected < _mg.d_f]
+_sm = (_mg.selected_features_f == _mg.selected_features_g).groupby(_mg.method).mean() * 100
+check(f"different subsets NRS {100-_sm['nrs']:.0f}%, PAI {100-_sm['pai']:.0f}%",
+      f"${100-_sm['nrs']:.0f}\\%$ and ${100-_sm['pai']:.0f}\\%$")
+check(f"same subsets ReliefF {_sm['relieff']:.0f}%, MI {_sm['mutual_info']:.1f}%",
+      f"${_sm['relieff']:.0f}\\%$ and ${_sm['mutual_info']:.1f}\\%$")
+_vd = [(_pdm(ds, "variance", c) - _pdm(_g, "variance", c)) * 100 for c in ["acc_3nn", "acc_svm_rbf"]]
+check(f"variance shift mean {np.mean([v.mean() for v in _vd]):.2f}, max {max(np.abs(v).max() for v in _vd):.2f}",
+      f"by ${round(np.mean([v.mean() for v in _vd]), 1):.1f}$ pp on average and by up to\n"
+      f"${max(np.abs(v).max() for v in _vd):.1f}$ pp", present=abs(_vd[0].mean() - _vd[1].mean()) < 0.1)
+def _wp(df, a, b, col="acc_3nn"):
+    return stats.wilcoxon(_pdm(df, a, col), _pdm(df, b, col)).pvalue
+check(f"PAI vs variance p: whole {_wp(_g, 'pai', 'variance'):.2f}, fold {_wp(ds, 'pai', 'variance'):.2f}",
+      f"$p={_wp(_g, 'pai', 'variance'):.2f}$ with\nwhole-dataset scaling and $p={_wp(ds, 'pai', 'variance'):.2f}$ with fold-wise scaling")
+_same_p = all(f"{_wp(x, 'nrs', 'pai', c):.3f}" == v for x in (_g, ds)
+              for c, v in (("acc_3nn", "0.004"), ("acc_svm_rbf", "0.006")))
+check("NRS vs PAI p identical in both runs (0.004 3-NN, 0.006 SVM)",
+      "($p=0.004$ under 3-NN and $p=0.006$ under SVM-RBF)", present=_same_p)
+_pai_below = all(_pdm(x, "pai", "acc_3nn").mean() < _pdm(x, "variance", "acc_3nn").mean() for x in (_g, ds))
+check("PAI below the variance null in both runs", "PAI is below the\nnull ranking on average in both runs",
+      present=_pai_below)
+for bad, why in [("standardised once, on the whole dataset, before any split", "old protocol"),
+                 ("We did not measure the size of this\neffect", "old limitation"),
+                 ("Apart from the\nstandardisation", "old protocol caveat"),
+                 ("on Heart the best reduct\nis the whole feature set", "Heart is no longer best at k=d")]:
+    check(f"absent: {why}", bad, present=False)
 
 if FAILURES:
     print(f"FAILED ({len(FAILURES)}): " + "; ".join(FAILURES))

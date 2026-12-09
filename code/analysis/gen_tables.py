@@ -178,10 +178,7 @@ $p^{\mathrm{W}}$ is a paired Wilcoxon signed-rank test over the 25
 matched fold--seed pairs, which treats them as independent; $p^{\mathrm{C}}$
 is the corrected resampled $t$-test, which allows for the overlap of training
 sets across folds.  Both are Holm-corrected for the ten comparisons and both
-are exploratory, because $(\text{method},k)$ is chosen on the same results.
-$\dagger$ marks the dataset where best-$k = d$, i.e.\ no strict subset
-strictly outperforms the full feature set (on Heart the maximum is an exact
-tie among several methods, one of which is the full set).}
+are exploratory, because $(\text{method},k)$ is chosen on the same results.DAGGER_NOTE}
 \label{tab:allfeats}
 \centering\small
 \setlength\tabcolsep{4pt}
@@ -198,6 +195,11 @@ for r, ph, pc in zip(rows, holm(praw), holm(pcorr)):
                 f"${r['bm']:.1f} \\pm {r['bsd']:.1f}$\\% & "
                 f"{r['k']}{dag} & ${r['delta']:+.2f}$ & {ps} \\\\")
 body.append("\\bottomrule\n\\end{tabular}\n\\end{table}")
+# the dagger note is printed only when some dataset's best k is the full set
+_dag = [r['name'] for r in rows if r['k'] == r['d']]
+body[0] = body[0].replace("DAGGER_NOTE", (
+    "\n$\\dagger$ marks the dataset where best-$k = d$, i.e.\\ no strict subset\n"
+    "strictly outperforms the full feature set.") if _dag else "")
 write("tab_allfeats", "\n".join(body))
 
 # ── tab:rho — Spearman PAI vs NRS ───────────────────────────────────────────
